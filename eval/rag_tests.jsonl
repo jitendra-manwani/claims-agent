@@ -1,0 +1,8 @@
+{"id":"R001","policy_number":"POL-30102","query":"My checked baggage was lost during my flight.","expected_section":"Coverage"}
+{"id":"R002","policy_number":"POL-30102","query":"What documents do I need to submit for my lost baggage claim?","expected_section":"Claim Requirements"}
+{"id":"R003","policy_number":"POL-30102","query":"My luggage was left unattended and then stolen.","expected_section":"Exclusions"}
+{"id":"R004","policy_number":"POL-10234","query":"My car was damaged while parked.","expected_section":"Coverage"}
+{"id":"R005","policy_number":"POL-10234","query":"I was participating in illegal racing when the accident happened.","expected_section":"Exclusions"}
+{"id":"R006","policy_number":"POL-40101","query":"What paperwork do I need after hospitalization?","expected_section":"Claim Requirements"}
+{"id":"R007","policy_number":"POL-20201","query":"There was a fire in my kitchen.","expected_section":"Coverage"}
+{"id":"R008","policy_number":"POL-20201","query":"My basement was damaged by flooding.","expected_section":"Exclusions"}
