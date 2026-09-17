@@ -1,0 +1,19 @@
+Policy Number: POL-10234
+
+Policyholder: Priya Sharma
+
+Coverage:
+- Collision damage is covered.
+- Accidental damage to the insured vehicle is covered.
+- Maximum payout for covered vehicle damage: $10,000.
+- Deductible: $500.
+
+Exclusions:
+- Intentional damage is not covered.
+- Damage caused while participating in illegal racing is not covered.
+- Fraudulent claims are not covered.
+
+Claim Requirements:
+- Incident description must be provided.
+- Estimated repair cost must be provided.
+- Claims may be escalated for manual review if fraud risk is high.
