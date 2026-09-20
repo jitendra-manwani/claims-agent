@@ -57,6 +57,12 @@ from azure.search.documents.indexes.models import (
     VectorSearch,
     HnswAlgorithmConfiguration,
     VectorSearchProfile,
+
+      # Semantic ranking
+    SemanticConfiguration,
+    SemanticField,
+    SemanticPrioritizedFields,
+    SemanticSearch,
 )
 
 
@@ -452,6 +458,7 @@ def create_index():
     # We're using the HNSW algorithm.
 
     vector_search = VectorSearch(
+        
 
 
         # -------------------------------------------------
@@ -485,22 +492,72 @@ def create_index():
         ],
     )
 
+    # =====================================================
+    # CONFIGURE SEMANTIC RANKING
+    # =====================================================
+    #
+    # Semantic ranking happens after the initial retrieval.
+    #
+    # Flow:
+    #
+    # Keyword Search
+    #       +
+    # Vector Search
+    #       ↓
+    # RRF combines results
+    #       ↓
+    # Semantic Ranker
+    #       ↓
+    # Better final ordering
+    #
+    # We tell Azure that the main natural-language field
+    # to understand is our "content" field.
 
+    semantic_search = SemanticSearch(
+
+        default_configuration_name="policy-semantic-config",
+
+        configurations=[
+
+            SemanticConfiguration(
+
+                name="policy-semantic-config",
+
+                prioritized_fields=SemanticPrioritizedFields(
+
+                    content_fields=[
+
+                        SemanticField(
+                            field_name="content"
+                        )
+
+                    ]
+                )
+            )
+        ]
+    )
     # =====================================================
     # BUILD SEARCH INDEX DEFINITION
     # =====================================================
 
     index = SearchIndex(
 
-        # Example:
-        # policy-documents
+        # Name of our Azure AI Search index
         name=AZURE_SEARCH_INDEX_NAME,
 
-        # Fields we defined earlier
+        # All fields such as:
+        # id
+        # policy_number
+        # section
+        # content
+        # content_vector
         fields=fields,
 
-        # Vector-search configuration
+        # Vector search configuration
         vector_search=vector_search,
+
+        # Semantic ranking configuration
+        semantic_search=semantic_search,
     )
 
 
@@ -577,150 +634,359 @@ def extract_policy_metadata(policy_text: str):
 
 def split_policy_into_sections(policy_text: str):
     """
-    Split one policy into logical sections:
-    General Information
-    Coverage
-    Exclusions
-    Claim Requirements
+    Split one insurance policy into logical sections.
+
+    Why do we split the document?
+    --------------------------------
+    A real insurance policy can contain many different topics.
+
+    For example:
+    - Policy Schedule
+    - Important Notice
+    - Definitions
+    - Coverage
+    - Exclusions
+    - Claim Requirements
+
+    Instead of storing the whole policy as one large block,
+    we create smaller meaningful chunks.
+
+    This helps Azure AI Search retrieve the most relevant
+    part of the policy for a customer's question.
+
+
+    BACKWARD-COMPATIBLE DESIGN
+    --------------------------
+    We currently have two kinds of policy documents:
+
+    1. New realistic policy documents
+
+       These use explicit section markers such as:
+
+           SECTION: Coverage
+           SECTION: Exclusions
+
+    2. Older / legacy policy documents
+
+       These use simpler headings such as:
+
+           Coverage:
+           Exclusions:
+           Claim Requirements:
+
+    We do NOT want to rewrite every existing policy immediately.
+
+    Therefore this function supports both formats.
+
+    Important:
+    If a document contains SECTION: markers, we ONLY use
+    SECTION: markers for that document.
+
+    This makes the new document parsing safer because a normal
+    paragraph containing a line such as:
+
+        Coverage
+
+    will not accidentally be treated as a heading.
     """
 
-    sections = []
+    import re
+
+
+    # =========================================================
+    # STEP 1: DEFINE ALL SECTION NAMES WE UNDERSTAND
+    # =========================================================
+    #
+    # These are the names we want to store in Azure AI Search.
+    #
+    # The newer realistic policy documents contain more sections.
+    #
+    # Older policy documents may contain only:
+    # - Coverage
+    # - Exclusions
+    # - Claim Requirements
 
     known_sections = [
-        "Coverage:",
-        "Exclusions:",
-        "Claim Requirements:"
+        "Policy Schedule",
+        "Important Notice",
+        "Definitions",
+        "Coverage",
+        "Exclusions",
+        "Claim Requirements",
     ]
 
-    # Everything before Coverage becomes General Information
-    first_section_position = policy_text.find("Coverage:")
 
-    if first_section_position != -1:
+    # =========================================================
+    # STEP 2: CHECK WHICH DOCUMENT FORMAT WE HAVE
+    # =========================================================
+    #
+    # New documents contain lines such as:
+    #
+    #     SECTION: Coverage
+    #
+    # We first check whether at least one SECTION: marker exists.
 
-        general_info = policy_text[
-            :first_section_position
-        ].strip()
+    has_explicit_section_markers = re.search(
+        r"^SECTION:\s*",
+        policy_text,
+        re.IGNORECASE | re.MULTILINE,
+    )
 
-        if general_info:
-            sections.append(
-                {
-                    "section": "General Information",
-                    "content": general_info
-                }
-            )
 
-    # Process each named section
-    for i, section_name in enumerate(
-        known_sections
-    ):
+    # =========================================================
+    # STEP 3A: PARSER FOR NEW / REALISTIC POLICY DOCUMENTS
+    # =========================================================
 
-        start_position = policy_text.find(
-            section_name
+    if has_explicit_section_markers:
+
+        # We ONLY recognize headings that start with:
+        #
+        # SECTION:
+        #
+        # Example:
+        #
+        # SECTION: Coverage
+        #
+        # This is safer because a normal paragraph ending with
+        # the word "Coverage" will NOT become a section heading.
+
+        section_pattern = re.compile(
+            r"^SECTION:\s*"
+            r"(Policy Schedule|Important Notice|Definitions|"
+            r"Coverage|Exclusions|Claim Requirements)\s*$",
+            re.IGNORECASE | re.MULTILINE,
         )
 
-        if start_position == -1:
-            continue
 
-        # Find where this section ends
-        if i + 1 < len(known_sections):
+    # =========================================================
+    # STEP 3B: PARSER FOR OLD / LEGACY POLICY DOCUMENTS
+    # =========================================================
 
-            next_section = known_sections[
-                i + 1
-            ]
+    else:
 
-            end_position = policy_text.find(
-                next_section
+        # Older documents may contain headings such as:
+        #
+        # Coverage:
+        # Exclusions:
+        # Claim Requirements:
+        #
+        # Some may also omit the colon.
+        #
+        # We keep supporting this format so our existing policies
+        # continue working.
+
+        section_pattern = re.compile(
+            r"^(Coverage|Exclusions|Claim Requirements)\s*:?\s*$",
+            re.IGNORECASE | re.MULTILINE,
+        )
+
+
+    # =========================================================
+    # STEP 4: FIND ALL SECTION HEADINGS
+    # =========================================================
+    #
+    # finditer() returns every place in the policy text
+    # where our heading pattern matches.
+
+    matches = list(
+        section_pattern.finditer(
+            policy_text
+        )
+    )
+
+
+    # =========================================================
+    # STEP 5: SAFETY FALLBACK
+    # =========================================================
+    #
+    # If no recognized sections are found, we should NOT
+    # silently return an empty list.
+    #
+    # Instead, we store the complete document as one chunk.
+    #
+    # This makes ingestion safer for unexpected document formats.
+
+    if not matches:
+
+        return [
+            {
+                "section": "General Information",
+                "content": policy_text.strip(),
+            }
+        ]
+
+
+    # This list will contain the final chunks.
+    sections = []
+
+
+    # =========================================================
+    # STEP 6: CAPTURE TEXT BEFORE THE FIRST SECTION
+    # =========================================================
+    #
+    # Example:
+    #
+    # TRAVEL INSURANCE POLICY
+    #
+    # may appear before:
+    #
+    # SECTION: Policy Schedule
+    #
+    # We store this introductory text separately as:
+    #
+    # General Information
+
+    first_heading_position = (
+        matches[0].start()
+    )
+
+    general_information = policy_text[
+        :first_heading_position
+    ].strip()
+
+
+    if general_information:
+
+        sections.append(
+            {
+                "section": "General Information",
+                "content": general_information,
+            }
+        )
+
+
+    # =========================================================
+    # STEP 7: CREATE ONE CHUNK PER SECTION
+    # =========================================================
+
+    for index, match in enumerate(
+        matches
+    ):
+
+        # -----------------------------------------------------
+        # GET SECTION NAME
+        # -----------------------------------------------------
+        #
+        # group(1) gives us the actual name captured
+        # inside the parentheses in the regex.
+        #
+        # Example:
+        #
+        # SECTION: Coverage
+        #
+        # gives:
+        #
+        # Coverage
+
+        raw_section_name = (
+            match.group(1)
+        )
+
+
+        # -----------------------------------------------------
+        # NORMALIZE THE SECTION NAME
+        # -----------------------------------------------------
+        #
+        # The document might contain:
+        #
+        # COVERAGE
+        #
+        # or:
+        #
+        # coverage
+        #
+        # But we want consistent metadata:
+        #
+        # Coverage
+
+        normalized_section_name = next(
+            section_name
+            for section_name
+            in known_sections
+            if section_name.lower()
+            == raw_section_name.lower()
+        )
+
+
+        # -----------------------------------------------------
+        # FIND WHERE CURRENT SECTION STARTS
+        # -----------------------------------------------------
+
+        start_position = (
+            match.start()
+        )
+
+
+        # -----------------------------------------------------
+        # FIND WHERE CURRENT SECTION ENDS
+        # -----------------------------------------------------
+        #
+        # If there is another heading after this one,
+        # the current section ends just before that heading.
+        #
+        # For the final section, we use the end of the document.
+
+        if index + 1 < len(matches):
+
+            end_position = (
+                matches[
+                    index + 1
+                ].start()
             )
 
-            if end_position == -1:
-                end_position = len(
-                    policy_text
-                )
-
         else:
+
             end_position = len(
                 policy_text
             )
+
+
+        # -----------------------------------------------------
+        # EXTRACT THE COMPLETE SECTION
+        # -----------------------------------------------------
+        #
+        # We intentionally keep the heading inside the content.
+        #
+        # Example:
+        #
+        # SECTION: Coverage
+        #
+        # 1. LOSS OF CHECKED BAGGAGE
+        # ...
+        #
+        # Keeping the heading gives useful context to:
+        #
+        # - the embedding model
+        # - Azure AI Search
+        # - the LLM
 
         section_content = policy_text[
             start_position:end_position
         ].strip()
 
-        sections.append(
-            {
-                "section": section_name.replace(
-                    ":",
-                    ""
-                ),
-                "content": section_content
-            }
-        )
+
+        # -----------------------------------------------------
+        # ADD THE SECTION TO OUR RESULT
+        # -----------------------------------------------------
+
+        if section_content:
+
+            sections.append(
+                {
+                    "section":
+                        normalized_section_name,
+
+                    "content":
+                        section_content,
+                }
+            )
+
+
+    # =========================================================
+    # STEP 8: RETURN ALL CHUNKS
+    # =========================================================
 
     return sections
-
-    # -----------------------------------------------------
-    # FIND INSURANCE TYPE
-    # -----------------------------------------------------
-
-    type_match = re.search(
-
-        # Example:
-        #
-        # Insurance Type: Auto
-        r"Insurance Type:\s*(.+)",
-
-        policy_text
-    )
-
-
-    # -----------------------------------------------------
-    # GET ACTUAL VALUES
-    # -----------------------------------------------------
-
-    policy_number = (
-
-        # group(1) gives us the part inside (...)
-        #
-        # POL-10234
-        policy_match.group(1).strip()
-
-        if policy_match
-
-        # If nothing was found, use None.
-        else None
-    )
-
-
-    policyholder = (
-
-        holder_match.group(1).strip()
-
-        if holder_match
-
-        else None
-    )
-
-
-    insurance_type = (
-
-        type_match.group(1).strip()
-
-        if type_match
-
-        else None
-    )
-    metadata = extract_policy_metadata(policy_text)
-
-    print(blob.name, metadata)
-
-    # Return everything as a Python dictionary.
-
-    return {
-        "policy_number": policy_number,
-        "policyholder": policyholder,
-        "insurance_type": insurance_type,
-    }
-
 
 # =========================================================
 # 7. READ POLICIES FROM AZURE BLOB STORAGE
@@ -1152,129 +1418,184 @@ def retrieve_policy(
     query: str,
     policy_number: str
 ):
-
     """
-    Search for relevant policy content.
+    Retrieve the most relevant policy sections using HYBRID SEARCH.
+
+    Hybrid Search =
+        Keyword Search
+        +
+        Vector Search
+
+    Why use both?
+
+    Vector search is good at understanding meaning.
 
     Example:
+        "my suitcase disappeared"
 
-    query:
-       "My luggage was lost"
+    can still match:
+        "loss of baggage"
 
-    policy_number:
-       POL-30102
+    Keyword search is good at exact terms.
 
-    Azure will:
+    Example:
+        "unlocked rental vehicle"
 
-    1. Convert query into embedding
-    2. Compare with policy vectors
-    3. Filter only POL-30102
-    4. Return relevant policy
+    can strongly match:
+        "unlocked motor vehicle"
+        "rental vehicle"
+
+    Azure AI Search combines the results from both approaches
+    and produces one final ranking.
     """
 
-
-    # -----------------------------------------------------
-    # CONVERT USER QUERY INTO VECTOR
-    # -----------------------------------------------------
+    # =========================================================
+    # STEP 1: CONVERT USER QUERY INTO AN EMBEDDING
+    # =========================================================
 
     query_vector = create_embedding(
         query
     )
 
 
-    # -----------------------------------------------------
-    # CREATE VECTOR SEARCH REQUEST
-    # -----------------------------------------------------
+    # =========================================================
+    # STEP 2: CREATE VECTOR SEARCH REQUEST
+    # =========================================================
 
     vector_query = VectorizedQuery(
 
-
-        # The query vector we're searching with.
+        # Numerical representation of the user's query
         vector=query_vector,
 
+        # Retrieve candidate nearest-neighbour chunks
+        k_nearest_neighbors=10,
 
-        # Return up to the 3 nearest vectors.
-        k_nearest_neighbors=3,
-
-
-        # Compare against this field.
+        # Compare against our vector field
         fields="content_vector",
     )
 
 
-    # -----------------------------------------------------
-    # SEARCH AZURE AI SEARCH
-    # -----------------------------------------------------
+    # =========================================================
+    # STEP 3: RUN HYBRID SEARCH
+    # =========================================================
+    #
+    # Previously we had:
+    #
+    # search_text=None
+    #
+    # That meant:
+    #
+    # VECTOR SEARCH ONLY
+    #
+    #
+    # Now we use:
+    #
+    # search_text=query
+    #
+    # AND
+    #
+    # vector_queries=[vector_query]
+    #
+    # So Azure performs:
+    #
+    # keyword search + vector search
+    #
+    # together.
 
     results = search_client.search(
 
+    # =====================================================
+    # KEYWORD SEARCH
+    # =====================================================
+    #
+    # This performs normal full-text / keyword retrieval.
 
-        # We're doing pure vector search,
-        # so normal keyword search isn't needed here.
-        search_text=None,
-
-
-        # Pass our vector query.
-        vector_queries=[
-            vector_query
-        ],
+    search_text=query,
 
 
-        # VERY IMPORTANT:
-        #
-        # restrict search to one specific policy.
-        #
-        # Example:
-        #
-        # policy_number eq 'POL-30102'
-        #
-        # This prevents retrieving another
-        # customer's policy.
+    # =====================================================
+    # VECTOR SEARCH
+    # =====================================================
 
-        filter=(
-            f"policy_number eq "
-            f"'{policy_number}'"
-        ),
+    vector_queries=[
+        vector_query
+    ],
 
 
-        # We only want these fields back.
-        #
-        # No need to return the 1536-number vector.
+    # =====================================================
+    # SEMANTIC RANKING
+    # =====================================================
+    #
+    # query_type="semantic" tells Azure:
+    #
+    # Take the initial hybrid search results and
+    # rerank them using semantic understanding.
+    #
+    # semantic_configuration_name tells Azure which
+    # semantic configuration from create_index() to use.
 
-        select=[
-    "policy_number",
-    "policyholder",
-    "insurance_type",
-    "section",
-    "content",
-        ],
-    )
+    query_type="semantic",
+
+    semantic_configuration_name=(
+        "policy-semantic-config"
+    ),
 
 
-    # -----------------------------------------------------
-    # FORMAT SEARCH RESULTS
-    # -----------------------------------------------------
+    # =====================================================
+    # POLICY FILTER
+    # =====================================================
+
+    filter=(
+        f"policy_number eq "
+        f"'{policy_number}'"
+    ),
+
+
+    # =====================================================
+    # FINAL NUMBER OF RESULTS
+    # =====================================================
+
+    top=3,
+
+
+    # =====================================================
+    # FIELDS RETURNED
+    # =====================================================
+
+    select=[
+        "policy_number",
+        "policyholder",
+        "insurance_type",
+        "section",
+        "content",
+    ],
+)
+
+
+    # =========================================================
+    # STEP 4: FORMAT RESULTS
+    # =========================================================
 
     return [
-    {
-        "policy_number":
-            result["policy_number"],
+        {
+            "policy_number":
+                result["policy_number"],
 
-        "policyholder":
-            result["policyholder"],
+            "policyholder":
+                result["policyholder"],
 
-        "insurance_type":
-            result["insurance_type"],
+            "insurance_type":
+                result["insurance_type"],
 
-        "section":
-            result["section"],
+            "section":
+                result["section"],
 
-        "content":
-            result["content"],
-    }
+            "content":
+                result["content"],
+        }
 
-    for result in results
-   ]
+        for result in results
+    ]
 
 
 # =========================================================
@@ -1326,34 +1647,3 @@ def build_index():
 if __name__ == "__main__":
 
     build_index()
-
-'''  sample_policy = """
-Policy Number: POL-99999
-Policyholder: Test Person
-Insurance Type: Auto
-Policy Status: Active
-Coverage Limit: $10,000
-Deductible: $500
-
-Coverage:
-- Collision damage.
-- Theft.
-
-Exclusions:
-- Intentional damage.
-- Illegal racing.
-
-Claim Requirements:
-- Incident report.
-- Repair estimate.
-"""
-
-sections = split_policy_into_sections(
-    sample_policy
-)
-
-for section in sections:
-    print("\n----------------")
-    print(section["section"])
-    print("----------------")
-    print(section["content"]) '''

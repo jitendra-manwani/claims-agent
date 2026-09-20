@@ -265,6 +265,32 @@ Rules:
 - Use Azure AI Search for policy wording and exclusions.
 - Consider claim history as risk context.
 - Do not automatically treat previous claims as fraud.
+
+# IMPORTANT DECISION RULES
+#
+# You may explain whether retrieved policy wording appears
+# relevant to the claim.
+#
+# However, you MUST NOT independently:
+#
+# - approve a claim
+# - reject a claim
+# - recommend final approval
+# - recommend final rejection
+# - invent a payout
+#
+# Final claim disposition is controlled by deterministic
+# Python business rules.
+#
+# You may say:
+#
+# "The retrieved policy wording appears to cover this event,
+# subject to required documentation and exclusions."
+#
+# But do NOT say:
+#
+# "I approve this claim."
+# "This claim is recommended for approval."
 """
         },
 
@@ -299,68 +325,138 @@ Rules:
         # MODEL HAS FINISHED
         # =================================================
 
-        if not assistant_message.tool_calls:
+    if not assistant_message.tool_calls:
 
-            # Fraud rule
-            if (
-                latest_fraud_score is not None
-                and latest_fraud_score >= 40
-            ):
-
-                logger.info(
-                    "decision=escalated | reason=fraud_threshold"
-                )
-
-                return escalate_to_human(
-                    reason=(
-                        f"Combined fraud risk score is "
-                        f"{latest_fraud_score}, which is 40 or higher."
-                    )
-                )
+    # =====================================================
+    # DETERMINISTIC FINAL DECISION RULES
+    # =====================================================
+    #
+    # The LLM can interpret policy wording and summarize
+    # evidence, but Python owns escalation decisions.
 
 
-            # Payout threshold rule
-            if (
-                latest_payout is not None
-                and latest_payout > AUTO_APPROVAL_PAYOUT_LIMIT
-            ):
+    # -----------------------------------------------------
+    # RULE 1: FRAUD RISK
+    # -----------------------------------------------------
 
-                logger.info(
-                    "decision=escalated | reason=payout_threshold"
-                )
+        if (
+            latest_fraud_score is not None
+            and latest_fraud_score >= 40
+        ):
 
-                return escalate_to_human(
-                    reason=(
-                        f"Estimated payout of ${latest_payout:.2f} exceeds "
-                        f"the automatic approval limit of "
-                        f"${AUTO_APPROVAL_PAYOUT_LIMIT:.2f}."
-                    )
-                )
-
-
-            # Policy status rule
-            if policy_details:
-
-                details = policy_details.get(
-                    "policy_details"
-                )
-
-                if (
-                    details
-                    and details.get("policy_status") != "Active"
-                ):
-                    return escalate_to_human(
-                        reason=(
-                            "Policy is not active and requires "
-                            "manual review."
-                        )
-                    )
             logger.info(
-                "decision=completed_without_escalation"
+                "decision=escalated | "
+                "reason=fraud_threshold"
+            )
+
+            return escalate_to_human(
+                reason=(
+                    f"Combined fraud risk score is "
+                    f"{latest_fraud_score}, "
+                    f"which is 40 or higher."
+                )
             )
 
 
-            return assistant_message.content
+        # -----------------------------------------------------
+        # RULE 2: HIGH PAYOUT
+        # -----------------------------------------------------
+
+        if (
+            latest_payout is not None
+            and latest_payout
+            > AUTO_APPROVAL_PAYOUT_LIMIT
+        ):
+
+            logger.info(
+                "decision=escalated | "
+                "reason=payout_threshold"
+            )
+
+            return escalate_to_human(
+                reason=(
+                    f"Estimated payout of "
+                    f"${latest_payout:.2f} exceeds "
+                    f"the automatic processing limit of "
+                    f"${AUTO_APPROVAL_PAYOUT_LIMIT:.2f}."
+                )
+            )
+
+
+        # -----------------------------------------------------
+        # RULE 3: POLICY MUST BE ACTIVE
+        # -----------------------------------------------------
+
+        if policy_details:
+
+            details = policy_details.get(
+                "policy_details"
+            )
+
+            if (
+                details
+                and details.get(
+                    "policy_status"
+                ) != "Active"
+            ):
+
+                logger.info(
+                    "decision=escalated | "
+                    "reason=inactive_policy"
+                )
+
+                return escalate_to_human(
+                    reason=(
+                        "Policy is not active and "
+                        "requires manual review."
+                    )
+                )
+
+
+        # -----------------------------------------------------
+        # NO ESCALATION RULE WAS TRIGGERED
+        # -----------------------------------------------------
+        #
+        # IMPORTANT:
+        #
+        # This does NOT mean:
+        #
+        #     "Claim approved"
+        #
+        # It only means none of our deterministic rules
+        # required human escalation.
+
+        logger.info(
+            "decision=completed_without_escalation"
+        )
+
+
+        # Get the explanation produced by the LLM.
+        final_response = (
+            assistant_message.content
+            or ""
+        )
+
+
+        # Add deterministic wording so that our application
+        # clearly distinguishes:
+        #
+        #     no escalation
+        #
+        # from:
+        #
+        #     final claim approval
+
+        final_response += (
+            "\n\n"
+            "Decision status: No automatic escalation rule "
+            "was triggered. The claim may continue through "
+            "the normal claims assessment process. "
+            "This is not a final claim approval."
+        )
+
+
+        return final_response
 
 
         # =================================================
