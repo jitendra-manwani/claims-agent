@@ -78,6 +78,8 @@ def calculate_fraud_risk_score(
     # 1. CURRENT CLAIM TEXT SIGNALS
     # -----------------------------------------
 
+    #older suspicious phrases
+    '''
     suspicious_keywords = [
         "cash only",
         "no police report",
@@ -96,8 +98,42 @@ def calculate_fraud_risk_score(
             reasons.append(
                 f"Suspicious phrase detected: {keyword}"
             )
+    '''
+    
+    suspicious_patterns = [
+        (
+            r"\b(no|without)\s+(a\s+)?police report\b"
+            r"|\b(do not|don't|dont)\s+have\s+(a\s+)?police report\b",
+            15,
+            "Missing police report"
+        ),
+        (
+            r"\bcash only\b"
+            r"|\bpay\b.*\bin cash\b"
+            r"|\bcash payment\b",
+            15,
+            "Cash payment requested"
+        ),
+        (
+            r"\burgent payout\b",
+            15,
+            "Urgent payout requested"
+        ),
+        (
+            r"\blost receipt\b"
+            r"|\b(do not|don't|dont)\s+have\s+(the\s+)?receipt\b",
+            15,
+            "Receipt unavailable"
+        ),
+    ]
 
+    for pattern, points, reason in suspicious_patterns:
 
+        if re.search(pattern, text, re.IGNORECASE):
+
+            score += points
+
+            reasons.append(reason)
     # -----------------------------------------
     # 2. CUSTOMER RISK SEGMENT
     # -----------------------------------------

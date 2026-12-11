@@ -418,10 +418,11 @@ Do not say:
 
             final_response += (
                 "\n\n"
-                "Decision status: No automatic escalation rule "
-                "was triggered. The claim may continue through "
-                "the normal claims assessment process. "
-                "This is not a final claim approval."
+                "Decision status: Automated assessment completed. "
+                "The claim has not been automatically approved or rejected. "
+                "Any identified coverage concerns, exclusions, or missing "
+                "documentation must be considered during the normal claims "
+                "review process."
             )
 
             return final_response
@@ -479,8 +480,14 @@ Do not say:
             # The LLM may propose these values, but the trusted
             # values come from SQL results already saved above.
             # =================================================
+            # =================================================
+            # TRUST BOUNDARY: OVERRIDE FRAUD ARGUMENTS
+            # =================================================
 
             if tool_name == "calculate_fraud_risk_score":
+
+                # Always use the complete conversation context.
+                arguments["claim_text"] = claim_text
 
                 if policy_details:
                     details = policy_details.get(
@@ -508,6 +515,17 @@ Do not say:
                     arguments["claim_history"] = []
 
             # =================================================
+            # TRUST BOUNDARY: OVERRIDE COVERAGE ARGUMENTS
+            # =================================================
+
+            if tool_name == "check_policy_coverage":
+
+                # Always use the full conversation context for RAG.
+                # This prevents the LLM from selectively omitting
+                # important facts such as "unlocked rental car".
+                arguments["claim_text"] = claim_text
+
+            # =================================================
             # TRUST BOUNDARY: OVERRIDE PAYOUT ARGUMENTS
             # =================================================
             #
@@ -516,6 +534,9 @@ Do not say:
             # =================================================
 
             if tool_name == "estimate_payout":
+
+                # Payout tool does not accept claim_text
+                arguments.pop("claim_text", None)
 
                 if policy_details:
                     details = policy_details.get(
@@ -528,9 +549,11 @@ Do not say:
                     arguments["deductible"] = details[
                         "deductible"
                     ]
+
                     arguments["coverage_limit"] = details[
                         "coverage_limit"
                     ]
+
 
             logger.info(
                 f"tool_called={tool_name}"

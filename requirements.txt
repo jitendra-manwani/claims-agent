@@ -8,3 +8,5 @@ python-dotenv==1.2.3
 numpy==2.3.0
 azure-storage-blob
 mssql-python
+streamlit
+requests

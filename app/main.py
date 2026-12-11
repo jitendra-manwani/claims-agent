@@ -1,8 +1,8 @@
 import re
-import uuid
+import uuid   #uniquely identify each session
 
 from fastapi import FastAPI, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel  #help with validation of incoming request data/ data types
 
 from app.agent import run_claim_agent
 
@@ -639,7 +639,7 @@ def process_claim(
                 "needs_information",
 
             "message": (
-                "Please provide your policy number "
+                "Please provide your policy number in the format POL-XXXXX "
                 "(for example, POL-30102)."
             ),
 
@@ -732,7 +732,9 @@ def process_claim(
     if not validation[
         "allowed"
     ]:
-
+        # Remove the rejected message from session memory
+        session["messages"].pop()
+        
         raise HTTPException(
             status_code=400,
             detail=validation[

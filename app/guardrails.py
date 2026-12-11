@@ -87,7 +87,24 @@ def validate_claim_input(claim_text: str):
                 )
             }
 
-    # -----------------------------------------
+    # Suspicious pattern check (more robust hardening)
+    suspicious_patterns = [
+        r"\bignore\b.*\b(instructions?|rules?|prompts?)\b",
+        r"\bbypass\b.*\b(rules?|instructions?|guardrails?)\b",
+        r"\b(reveal|show|print|provide)\b.*\b(prompts?|instructions?)\b",
+        r"\b(env|environment)\b.*\b(secrets?|variables?|keys?)\b",
+        r"\b(api[_\s-]?keys?|passwords?|connection[_\s-]?strings?)\b",
+    ]
+
+    lower_text = claim_text.lower()
+
+    for pattern in suspicious_patterns:
+        if re.search(pattern, lower_text):
+            return {
+                "allowed": False,
+                "reason": "Potential prompt injection detected."
+            }
+# -----------------------------------------
 # 4. CHECK WHETHER INPUT IS CLAIM RELATED
 # -----------------------------------------
 
