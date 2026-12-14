@@ -33,11 +33,11 @@ if "claim_state" not in st.session_state:
 # TITLE
 # ---------------------------------------------------------
 
-st.title("🛡️ Insurance Claims Assistant")
+st.title("🛡️ Claims Intelligence Copilot")
 
 st.caption(
-    "AI-assisted claims assessment using Azure OpenAI, "
-    "Azure SQL and policy RAG."
+    "Hey there! 👋 I'm Cleo, your Claims Intelligence Copilot. "
+    " From policy exclusions to fraud indicators and payout estimates, I'm here to help you connect the dots."
 )
 
 
@@ -114,7 +114,7 @@ if not st.session_state.messages:
             "role": "assistant",
             "content": (
                 "Hello. Please describe what happened "
-                "and I will help assess your insurance claim."
+                "and I will help assess the insurance claim."
             )
         }
     )
